@@ -21,12 +21,24 @@ public class Robot
     public List<Card> shields = new List<Card>();
 }
 
+// Ce qui s'est passé pendant une attaque (sert à l'affichage et aux animations)
+public class AttackResult
+{
+    public Card weapon, shield;
+    public bool parried;      // le bouclier a paré le coup
+    public bool shieldBroken; // le bouclier part à la défausse (usé, ou faible face à ce type)
+    public bool weaponBroken; // l'arme à durabilité est usée et part à la défausse
+    public int damage, combo; // dégâts reçus par le robot (0 si paré)
+    public string text;
+}
+
 public class BoltRules
 {
-    public const int MaxWeapons = 5, MaxShields = 2, Durability = 3, TurnAP = 4;
+    public const int MaxWeapons = 5, MaxShields = 2, Durability = 3, TurnAP = 4, StartingHand = 5;
 
     public Robot me = new Robot(), foe = new Robot();
     public List<Card> hand = new List<Card>(), deck = new List<Card>();
+    public List<Card> foeHand = new List<Card>(); // main de l'adversaire (cartes faces cachées)
     public int ap = TurnAP;
     public List<Card> discard = new List<Card>();
 
@@ -35,13 +47,13 @@ public class BoltRules
     {
         Add(4, "bim", Kind.Arme, Attaque.Contondant, 1, 1);
         Add(4, "cute", Kind.Arme, Attaque.Tranchant, 1, 1);
-        Add(4, "brapioupiou", Kind.Arme, Attaque.Perforant, 1, 1);
+        Add(4, "bratata", Kind.Arme, Attaque.Perforant, 1, 1);
         Add(3, "boum", Kind.Arme, Attaque.Contondant, 2, 3);
         Add(3, "handsaw", Kind.Arme, Attaque.Tranchant, 2, 3);
         Add(3, "bracanon", Kind.Arme, Attaque.Perforant, 2, 3);
         Add(2, "kaboom", Kind.Arme, Attaque.Contondant, 3, 5);
         Add(2, "propulsabre", Kind.Arme, Attaque.Tranchant, 3, 5);
-        Add(2, "bratata", Kind.Arme, Attaque.Perforant, 3, 5);
+        Add(2, "brarmagedon", Kind.Arme, Attaque.Perforant, 3, 5);
         Add(4, "bouclier_contondant", Kind.Bouclier, Attaque.Contondant, 1, 0);
         Add(4, "bouclier_tranchant", Kind.Bouclier, Attaque.Tranchant, 1, 0);
         Add(4, "bouclier_perforant", Kind.Bouclier, Attaque.Perforant, 1, 0);
@@ -49,13 +61,15 @@ public class BoltRules
         Add(5, "laser", Kind.Laser, Attaque.Aucune, 1, 0);
 
         Shuffle(deck);
-        for (int i = 0; i < 5; i++) DrawFree();
+        // Mise en place : 5 cartes chacun
+        for (int i = 0; i < StartingHand; i++) DrawFree();
+        for (int i = 0; i < StartingHand; i++) FoeDrawFree();
 
         if (tutorial)
         {
-            foe.weapons.Add(Take("bim"));
-            foe.weapons.Add(Take("handsaw"));
-            foe.shields.Add(Take("bouclier_tranchant"));
+            Give(foe.weapons, "bim");
+            Give(foe.weapons, "handsaw");
+            Give(foe.shields, "bouclier_tranchant");
         }
     }
 
@@ -91,19 +105,44 @@ public class BoltRules
         reshuffled = true;
     }
 
+    // Prend une carte précise (pour le tutoriel) : dans la pioche, sinon dans une main (qui repioche)
     Card Take(string image)
     {
-        Card c = deck.Find(x => x.image == image) ?? hand.Find(x => x.image == image);
-        if (!deck.Remove(c)) { hand.Remove(c); DrawFree(); }
+        Card c = deck.Find(x => x.image == image);
+        if (c != null) { deck.Remove(c); return c; }
+        c = hand.Find(x => x.image == image);
+        if (c != null) { hand.Remove(c); DrawFree(); return c; }
+        c = foeHand.Find(x => x.image == image);
+        if (c != null) { foeHand.Remove(c); FoeDrawFree(); }
         return c;
     }
 
-    public void DrawFree()
+    void Give(List<Card> list, string image)
+    {
+        Card c = Take(image);
+        if (c != null) list.Add(c);
+    }
+
+    // Pioche gratuite du joueur ; renvoie la carte piochée (null si plus rien)
+    public Card DrawFree()
     {
         Refill();
-        if (deck.Count == 0) return;
-        hand.Add(deck[0]);
+        if (deck.Count == 0) return null;
+        Card c = deck[0];
         deck.RemoveAt(0);
+        hand.Add(c);
+        return c;
+    }
+
+    // Pioche de l'adversaire (même pioche que le joueur)
+    public Card FoeDrawFree()
+    {
+        Refill();
+        if (deck.Count == 0) return null;
+        Card c = deck[0];
+        deck.RemoveAt(0);
+        foeHand.Add(c);
+        return c;
     }
 
     public bool Draw()
@@ -162,29 +201,33 @@ public class BoltRules
     }
 
     // program = les armes de l'attaquant telles qu'elles étaient au début de la phase d'attaque
-    public string Attack(Robot attacker, Robot defender, Card[] program, int i)
+    public AttackResult Attack(Robot attacker, Robot defender, Card[] program, int i)
     {
         Card w = program[i];
+        var r = new AttackResult { weapon = w };
         int combo = 0;
         if (i == program.Length - 1 || program[i + 1].type != w.type)
             for (int j = i - 1; j >= 0 && program[j].type == w.type; j--) combo++;
         int damage = w.damage + combo;
-        string result;
+        r.combo = combo;
 
         Card shield = defender.shields.Count > 0 ? defender.shields[0] : null;
+        r.shield = shield;
         if (shield != null && shield.type != w.type)
         {
-            if (--shield.uses == 0) { defender.shields.Remove(shield); discard.Add(shield); }
-            result = "Paré !";
+            r.parried = true;
+            if (--shield.uses == 0) { defender.shields.Remove(shield); discard.Add(shield); r.shieldBroken = true; }
+            r.text = "Paré !";
         }
         else
         {
-            if (shield != null) { defender.shields.Remove(shield); discard.Add(shield); }
+            if (shield != null) { defender.shields.Remove(shield); discard.Add(shield); r.shieldBroken = true; }
             defender.hp = Mathf.Max(0, defender.hp - damage);
-            result = (shield != null ? "Bouclier détruit ! " : "") + "-" + damage + " PV";
+            r.damage = damage;
+            r.text = (shield != null ? "Bouclier détruit ! " : "") + "-" + damage + " PV";
         }
-        if (combo > 0) result += "  (combo +" + combo + ")";
-        if (w.uses > 0 && --w.uses == 0) { attacker.weapons.Remove(w); discard.Add(w); }
-        return result;
+        if (combo > 0) r.text += "  (combo +" + combo + ")";
+        if (w.uses > 0 && --w.uses == 0) { attacker.weapons.Remove(w); discard.Add(w); r.weaponBroken = true; }
+        return r;
     }
 }
