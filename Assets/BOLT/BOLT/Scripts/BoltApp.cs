@@ -21,6 +21,7 @@ public class BoltApp : MonoBehaviour
     bool busy;
     Card kit, first;
     string message = "";
+    readonly Dictionary<Card, GameObject> handViews = new Dictionary<Card, GameObject>();
     readonly Dictionary<RectTransform, Card> targets = new Dictionary<RectTransform, Card>();
     static readonly Color Or = new Color(0.82f, 0.62f, 0.22f);
     static readonly Color Fond = new Color(0.1f, 0.1f, 0.1f, 0.92f);
@@ -156,6 +157,7 @@ public class BoltApp : MonoBehaviour
             var view = View(c, 833 + (i - (rules.hand.Count - 1) / 2f) * step, 862, 145);
             view.click = () => Browse(rules.hand, c, "Main");
             view.drop = p => Drop(c, p);
+            handViews[c] = view.gameObject;
         }
 
         // Pioche
@@ -241,6 +243,14 @@ public class BoltApp : MonoBehaviour
         content.sizeDelta = new Vector2(cards.Count * slot + 2 * pad, height);
         content.anchoredPosition = new Vector2(-Mathf.Max(0, cards.IndexOf(current)) * slot, 0);
 
+        var scroll = view.gameObject.AddComponent<ScrollRect>();
+        scroll.content = content;
+        scroll.horizontal = true;
+        scroll.vertical = false;
+        scroll.movementType = ScrollRect.MovementType.Elastic;
+
+        // Appui long possible seulement sur les cartes de la main (les seules qu'on peut jouer)
+        bool inHand = ReferenceEquals(cards, rules.hand);
         for (int i = 0; i < cards.Count; i++)
         {
             var image = new GameObject("Carte", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
@@ -251,13 +261,38 @@ public class BoltApp : MonoBehaviour
             rect.anchoredPosition = new Vector2(pad + i * slot + slot / 2, 0);
             image.texture = Resources.Load<Texture2D>("BOLT/" + cards[i].image);
             Rotate(image, cards[i]);
+
+            var cardView = image.gameObject.AddComponent<CardView>();
+            cardView.scroll = scroll;
+            if (inHand)
+            {
+                Card card = cards[i];
+                cardView.lift = v => Lift(v, card);
+            }
         }
 
-        var scroll = view.gameObject.AddComponent<ScrollRect>();
-        scroll.content = content;
-        scroll.horizontal = true;
-        scroll.vertical = false;
-        scroll.movementType = ScrollRect.MovementType.Elastic;
+    }
+
+    // Appui long sur une carte du menu : le menu se ferme, la carte suit le doigt comme si on la glissait de la main
+    void Lift(CardView view, Card c)
+    {
+        var rect = (RectTransform)view.transform;
+        rect.SetParent(layer, false);
+        rect.anchorMin = rect.anchorMax = new Vector2(0, 1);
+        rect.sizeDelta = new Vector2(145, 145);
+        rect.SetAsLastSibling();
+        foreach (Transform child in layer)
+            if (child != rect)
+            {
+                child.gameObject.SetActive(false);
+                Destroy(child.gameObject);
+            }
+        if (handViews.TryGetValue(c, out GameObject original) && original) original.SetActive(false);
+
+        view.scroll = null;
+        view.lift = null;
+        view.drop = p => { ClearLayer(); Drop(c, p); };
+        view.idle = () => { ClearLayer(); Refresh(); };
     }
 
     void Drop(Card c, Vector2 screen)
@@ -304,12 +339,19 @@ public class BoltApp : MonoBehaviour
         else Say("Échange impossible");
     }
 
+    string ReshuffleNote()
+    {
+        if (!rules.reshuffled) return "";
+        rules.reshuffled = false;
+        return "La défausse a été remélangée dans la pioche";
+    }
+
     void Say(string text) { message = text; Refresh(); }
 
     void AfterAction()
     {
         kit = first = null;
-        message = "";
+        message = ReshuffleNote();
         Refresh();
         // Fin de tour automatique : plus de PA, ou plus rien à faire (pioche vide, main injouable)
         if (rules.ap == 0 || !rules.CanAct()) StartCoroutine(EndTurn());
@@ -338,7 +380,7 @@ public class BoltApp : MonoBehaviour
         }
 
         rules.DrawFree();
-        message = "";
+        message = ReshuffleNote();
         Refresh();
         yield return Banner(rules.foe.weapons.Count > 0 ? "Tour adverse" : "Tour adverse (il passe)");
 
@@ -387,6 +429,7 @@ public class BoltApp : MonoBehaviour
     void Clear()
     {
         targets.Clear();
+        handViews.Clear();
         foreach (Transform child in stage)
         {
             child.gameObject.SetActive(false);

@@ -48,11 +48,7 @@ public class BoltRules
         Add(8, "kit", Kind.Kit, Attaque.Aucune, 1, 0);
         Add(5, "laser", Kind.Laser, Attaque.Aucune, 1, 0);
 
-        for (int i = deck.Count - 1; i > 0; i--)
-        {
-            int j = Random.Range(0, i + 1);
-            (deck[i], deck[j]) = (deck[j], deck[i]);
-        }
+        Shuffle(deck);
         for (int i = 0; i < 5; i++) DrawFree();
 
         if (tutorial)
@@ -65,9 +61,34 @@ public class BoltRules
 
     void Add(int count, string image, Kind kind, Attaque type, int cost, int damage)
     {
-        int uses = kind == Kind.Bouclier || (kind == Kind.Arme && cost == 3) ? Durability : -1;
+        int uses = InitialUses(kind, cost);
         for (int i = 0; i < count; i++)
             deck.Add(new Card { image = image, kind = kind, type = type, cost = cost, damage = damage, uses = uses });
+    }
+
+    static int InitialUses(Kind kind, int cost) =>
+        kind == Kind.Bouclier || (kind == Kind.Arme && cost == 3) ? Durability : -1;
+
+    static void Shuffle(List<Card> cards)
+    {
+        for (int i = cards.Count - 1; i > 0; i--)
+        {
+            int j = Random.Range(0, i + 1);
+            (cards[i], cards[j]) = (cards[j], cards[i]);
+        }
+    }
+
+    public bool reshuffled; // vrai quand la défausse vient d'être remélangée (pour l'afficher)
+
+    // Pioche vide : la défausse est remélangée dans la pioche, cartes usées remises à neuf
+    void Refill()
+    {
+        if (deck.Count > 0 || discard.Count == 0) return;
+        foreach (Card c in discard) c.uses = InitialUses(c.kind, c.cost);
+        deck.AddRange(discard);
+        discard.Clear();
+        Shuffle(deck);
+        reshuffled = true;
     }
 
     Card Take(string image)
@@ -79,6 +100,7 @@ public class BoltRules
 
     public void DrawFree()
     {
+        Refill();
         if (deck.Count == 0) return;
         hand.Add(deck[0]);
         deck.RemoveAt(0);
@@ -86,14 +108,16 @@ public class BoltRules
 
     public bool Draw()
     {
-        if (ap < 1 || deck.Count == 0) return false;
+        if (ap < 1) return false;
+        Refill();
+        if (deck.Count == 0) return false;
         ap--;
         DrawFree();
         return true;
     }
 
     // Vrai s'il reste au moins une action possible (piocher ou jouer une carte)
-    public bool CanAct() => (ap >= 1 && deck.Count > 0) || hand.Exists(c => Refusal(c) == null);
+    public bool CanAct() => (ap >= 1 && (deck.Count > 0 || discard.Count > 0)) || hand.Exists(c => Refusal(c) == null);
 
     // Renvoie null si la carte est jouable, sinon la raison du refus
     public string Refusal(Card c)
