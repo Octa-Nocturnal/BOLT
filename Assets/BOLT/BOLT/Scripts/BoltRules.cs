@@ -28,8 +28,10 @@ public class BoltRules
     public Robot me = new Robot(), foe = new Robot();
     public List<Card> hand = new List<Card>(), deck = new List<Card>();
     public int ap = TurnAP;
+    public List<Card> discard = new List<Card>();
 
-    public BoltRules()
+    // tutorial = l'adversaire commence avec des cartes ; sinon, partie vierge
+    public BoltRules(bool tutorial = false)
     {
         Add(4, "bim", Kind.Arme, Attaque.Contondant, 1, 1);
         Add(4, "cute", Kind.Arme, Attaque.Tranchant, 1, 1);
@@ -53,10 +55,12 @@ public class BoltRules
         }
         for (int i = 0; i < 5; i++) DrawFree();
 
-        // Adversaire factice, pour avoir des cibles
-        foe.weapons.Add(Take("bim"));
-        foe.weapons.Add(Take("handsaw"));
-        foe.shields.Add(Take("bouclier_tranchant"));
+        if (tutorial)
+        {
+            foe.weapons.Add(Take("bim"));
+            foe.weapons.Add(Take("handsaw"));
+            foe.shields.Add(Take("bouclier_tranchant"));
+        }
     }
 
     void Add(int count, string image, Kind kind, Attaque type, int cost, int damage)
@@ -88,6 +92,9 @@ public class BoltRules
         return true;
     }
 
+    // Vrai s'il reste au moins une action possible (piocher ou jouer une carte)
+    public bool CanAct() => (ap >= 1 && deck.Count > 0) || hand.Exists(c => Refusal(c) == null);
+
     // Renvoie null si la carte est jouable, sinon la raison du refus
     public string Refusal(Card c)
     {
@@ -109,7 +116,9 @@ public class BoltRules
     public void Laser(Card laser, Card target)
     {
         Pay(laser);
-        foreach (var list in new[] { me.weapons, me.shields, foe.weapons, foe.shields }) list.Remove(target);
+        discard.Add(laser);
+        foreach (var list in new[] { me.weapons, me.shields, foe.weapons, foe.shields })
+            if (list.Remove(target)) discard.Add(target);
     }
 
     // Échange deux équipements de même catégorie sur le même robot
@@ -122,13 +131,14 @@ public class BoltRules
             list[i] = b;
             list[j] = a;
             Pay(kit);
+            discard.Add(kit);
             return true;
         }
         return false;
     }
 
-    // program = les armes telles qu'elles étaient au début de la phase d'attaque
-    public string Attack(Card[] program, int i)
+    // program = les armes de l'attaquant telles qu'elles étaient au début de la phase d'attaque
+    public string Attack(Robot attacker, Robot defender, Card[] program, int i)
     {
         Card w = program[i];
         int combo = 0;
@@ -137,20 +147,20 @@ public class BoltRules
         int damage = w.damage + combo;
         string result;
 
-        Card shield = foe.shields.Count > 0 ? foe.shields[0] : null;
+        Card shield = defender.shields.Count > 0 ? defender.shields[0] : null;
         if (shield != null && shield.type != w.type)
         {
-            if (--shield.uses == 0) foe.shields.Remove(shield);
+            if (--shield.uses == 0) { defender.shields.Remove(shield); discard.Add(shield); }
             result = "Paré !";
         }
         else
         {
-            if (shield != null) foe.shields.Remove(shield);
-            foe.hp = Mathf.Max(0, foe.hp - damage);
+            if (shield != null) { defender.shields.Remove(shield); discard.Add(shield); }
+            defender.hp = Mathf.Max(0, defender.hp - damage);
             result = (shield != null ? "Bouclier détruit ! " : "") + "-" + damage + " PV";
         }
         if (combo > 0) result += "  (combo +" + combo + ")";
-        if (w.uses > 0 && --w.uses == 0) me.weapons.Remove(w);
+        if (w.uses > 0 && --w.uses == 0) { attacker.weapons.Remove(w); discard.Add(w); }
         return result;
     }
 }
